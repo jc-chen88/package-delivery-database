@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block body %}
+<h1>Package Delivery</h1>
+<h3>Track a package</h3>
+<form action="/track"><input name="n" placeholder="Tracking number" required><button>Track</button></form>
+<h3>Customer login</h3>
+<form method="post" action="/login"><input name="customer_id" placeholder="Customer ID" required><button>Log in</button></form>
+<p>New here? <a href="/register">Create an account</a>. Demo IDs: 1, 2, 3 (contract).</p>
+{% endblock %}

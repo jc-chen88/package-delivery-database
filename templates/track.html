@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block body %}
+<h1>Tracking #{{ n }}</h1>
+{% if not p %}<p>No package found with that number.</p>{% else %}
+<p>{{ p.packagetype }}, {{ p.weight }} lb &middot; {{ p.service }} ({{ p.deliveryspeed }}){% if p.hazardous == 'Y' %} &middot; hazardous{% endif %}</p>
+<table><tr><th>Time</th><th>Event</th><th>Location</th><th>Signed by</th></tr>
+{% for e in events %}<tr><td>{{ e.eventtime }}</td><td>{{ e.eventtype }}</td><td>{{ e.place }}</td><td>{{ e.signedby or '' }}</td></tr>
+{% else %}<tr><td colspan="4">No events yet. Awaiting pickup.</td></tr>{% endfor %}
+</table>{% endif %}
+{% endblock %}

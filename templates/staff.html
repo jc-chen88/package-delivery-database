@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block body %}
+<h1>Staff</h1>
+{% if packages is none %}
+<form method="post"><label>Password <input type="password" name="password" required></label><button>Log in</button></form>
+{% else %}
+<h3>Record tracking event</h3>
+<form method="post" action="/staff/event">
+  <input name="tracking" type="number" placeholder="Tracking #" required>
+  <select name="event_type">{% for t in ['pickup','drop_off','arrival','departure','delivered'] %}<option>{{ t }}</option>{% endfor %}</select>
+  <select name="location">{% for l in locations %}<option value="{{ l.locationid }}">{{ l.place }}</option>{% endfor %}</select>
+  <input name="signed_by" placeholder="Signed by (delivered only)">
+  <button>Add event</button>
+</form>
+<h3>All packages</h3>
+<table><tr><th>Tracking #</th><th>Customer</th><th>Service</th><th>Status</th></tr>
+{% for p in packages %}<tr><td><a href="/track/{{ p.trackingnumber }}">{{ p.trackingnumber }}</a></td><td>{{ p.customer }}</td><td>{{ p.service }}</td><td>{{ p.status or 'awaiting pickup' }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% endblock %}

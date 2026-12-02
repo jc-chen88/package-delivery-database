@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block body %}
+<h1>Ship a package</h1>
+<form method="post">
+  <label>Package type <input name="ptype" value="box" required></label>
+  <label>Weight (lb) <input name="weight" type="number" step="0.01" min="0.01" required></label>
+  <label><input type="checkbox" name="hazardous"> Hazardous (+$25)</label>
+  <label>Service
+    <select name="service">{% for s in services %}<option value="{{ s.serviceid }}">{{ s.name }} ({{ s.deliveryspeed }}) base ${{ s.baserate }}</option>{% endfor %}</select>
+  </label>
+  <label>Payment
+    <select name="method"><option>credit card</option><option>prepaid</option>{% if contract %}<option>account</option>{% endif %}</select>
+  </label>
+  <label>Card number (credit card only) <input name="card" maxlength="19"></label>
+  <h3>Customs declaration (optional)</h3>
+  <label>Contents <input name="contents" maxlength="500"></label>
+  <label>Declared value <input name="value" type="number" step="0.01" min="0"></label>
+  <button>Create shipment</button>
+</form>
+<p>Price = base rate + $0.50 per lb (+ $25 if hazardous).</p>
+{% endblock %}

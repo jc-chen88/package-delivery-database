@@ -1,0 +1,19 @@
+INSERT INTO service VALUES (1,'Priority','overnight',25.00),(2,'Express','second day',15.00),(3,'Ground','standard',8.00);
+INSERT INTO customer VALUES (1,'Alice Johnson','12 Main St, Storrs CT','860-555-0101'),
+  (2,'Bob Lee','99 Oak Ave, Hartford CT','860-555-0102'),
+  (3,'Acme Corp','1 Industrial Way, Boston MA','617-555-0103');
+INSERT INTO contract_customer VALUES (3,1001);
+INSERT INTO location VALUES (1),(2),(3);
+INSERT INTO warehouse VALUES (1,'500 Hub Rd, Windsor Locks CT');
+INSERT INTO truck VALUES (2,'CT-TRK-204');
+INSERT INTO plane VALUES (3,'N747DL');
+INSERT INTO invoice (invoiceNumber,billingMonth,amountDue,customerID) VALUES (1,'2026-11-01',340.50,3);
+INSERT INTO package (trackingNumber,packageType,weight,hazardous,customerID,serviceID)
+  VALUES (1001,'box',4.50,'N',1,2),(1002,'envelope',0.50,'N',3,1);
+INSERT INTO payment (trackingNumber,amount,paymentMethod,cardNumber) VALUES (1001,17.25,'credit card','4111111111111111');
+INSERT INTO payment (trackingNumber,amount,paymentMethod,invoiceNumber) VALUES (1002,25.25,'account',1);
+INSERT INTO tracking_event (trackingNumber,eventTime,eventType,signedBy,locationID) VALUES
+  (1001,'2026-11-30 09:00','pickup',NULL,2),
+  (1001,'2026-11-30 15:00','arrival',NULL,1),
+  (1001,'2026-12-01 10:00','delivered','A. Johnson',2),
+  (1002,'2026-12-01 08:00','pickup',NULL,2);

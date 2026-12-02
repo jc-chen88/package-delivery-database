@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block body %}
+<h1>My packages</h1>
+<p><a href="/ship">Ship a new package</a></p>
+<table>
+<tr><th>Tracking #</th><th>Type</th><th>Weight</th><th>Service</th><th>Paid</th><th>Status</th></tr>
+{% for p in packages %}
+<tr><td><a href="/track/{{ p.trackingnumber }}">{{ p.trackingnumber }}</a></td><td>{{ p.packagetype }}</td>
+<td>{{ p.weight }} lb</td><td>{{ p.service }}</td><td>${{ p.amount }}</td><td>{{ p.status or 'awaiting pickup' }}</td></tr>
+{% else %}<tr><td colspan="6">No packages yet.</td></tr>{% endfor %}
+</table>
+{% if invoices %}<h2>Invoices</h2>
+<table><tr><th>Invoice #</th><th>Billing month</th><th>Amount due</th></tr>
+{% for i in invoices %}<tr><td>{{ i.invoicenumber }}</td><td>{{ i.billingmonth }}</td><td>${{ i.amountdue }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% endblock %}

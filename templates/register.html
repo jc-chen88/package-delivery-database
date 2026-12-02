@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<h1>Create account</h1>
+<form method="post">
+  <label>Name <input name="name" required maxlength="100"></label>
+  <label>Address <input name="address" maxlength="200"></label>
+  <label>Phone <input name="phone" maxlength="20"></label>
+  <label><input type="checkbox" name="contract"> Contract customer (bill to account)</label>
+  <button>Register</button>
+</form>
+{% endblock %}

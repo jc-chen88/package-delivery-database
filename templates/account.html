@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block body %}
+<h1>My account</h1>
+<p>Customer ID: <b>{{ c.customerid }}</b>{% if c.accountnumber %} &middot; Contract account #{{ c.accountnumber }}{% endif %}</p>
+<form method="post">
+  <label>Name <input name="name" value="{{ c.name }}" required></label>
+  <label>Address <input name="address" value="{{ c.address or '' }}"></label>
+  <label>Phone <input name="phone" value="{{ c.phone or '' }}"></label>
+  <button>Save changes</button>
+</form>
+<form method="post" action="/account/delete" onsubmit="return confirm('Delete your account?')">
+  <button>Delete account</button>
+</form>
+{% endblock %}
