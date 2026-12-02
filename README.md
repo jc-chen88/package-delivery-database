@@ -1,6 +1,6 @@
 # Package Delivery App (CSE 4701)
 
-Flask + PostgreSQL app on top of `db/01_schema.sql` (your schema, unchanged).
+Flask + PostgreSQL app on top of `db/01_schema.sql`
 
 ## Run
 1. `docker compose up -d`   (starts Postgres and runs db/01_schema.sql, 02_views.sql, 03_seed.sql)
