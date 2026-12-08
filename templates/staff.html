@@ -1,19 +1,26 @@
 {% extends "base.html" %}{% block body %}
-<h1>Staff</h1>
-{% if packages is none %}
-<form method="post"><label>Password <input type="password" name="password" required></label><button>Log in</button></form>
+{% if stock is none %}
+<div class="card" style="max-width:420px;margin:auto"><h1>Staff login</h1>
+<form method="post"><label>Email<input type="email" name="email" required></label>
+<label>Password<input type="password" name="password" required></label><button>Log in</button></form></div>
 {% else %}
-<h3>Record tracking event</h3>
-<form method="post" action="/staff/event">
-  <input name="tracking" type="number" placeholder="Tracking #" required>
-  <select name="event_type">{% for t in ['pickup','drop_off','arrival','departure','delivered'] %}<option>{{ t }}</option>{% endfor %}</select>
-  <select name="location">{% for l in locations %}<option value="{{ l.locationid }}">{{ l.place }}</option>{% endfor %}</select>
-  <input name="signed_by" placeholder="Signed by (delivered only)">
-  <button>Add event</button>
-</form>
-<h3>All packages</h3>
-<table><tr><th>Tracking #</th><th>Customer</th><th>Service</th><th>Status</th></tr>
-{% for p in packages %}<tr><td><a href="/track/{{ p.trackingnumber }}">{{ p.trackingnumber }}</a></td><td>{{ p.customer }}</td><td>{{ p.service }}</td><td>{{ p.status or 'awaiting pickup' }}</td></tr>{% endfor %}
-</table>
-{% endif %}
-{% endblock %}
+<h1>Warehouse stock</h1>
+<div class="card"><b>{{ wh.address }}</b>
+<div class="bar {{ 'full' if wh.used >= wh.maxpackages }}"><span style="width:{{ [100, wh.used * 100 // wh.maxpackages]|min }}%"></span></div>
+<span class="muted">{{ wh.used }} of {{ wh.maxpackages }} packages in stock{% if wh.used >= wh.maxpackages %} · FULL, new arrivals will be rejected{% endif %}</span></div>
+<div class="card table-wrap"><table>
+<tr><th>Tracking #</th><th>Customer</th><th>Service</th><th>Update package</th><th></th></tr>
+{% for p in stock %}<tr><td><a href="/track/{{ p.trackingnumber }}">{{ p.trackingnumber }}</a></td><td>{{ p.customer }}</td><td>{{ p.service }}</td>
+<td><form method="post" action="/staff/package" class="inline"><input type="hidden" name="tracking" value="{{ p.trackingnumber }}">
+<input name="ptype" value="{{ p.packagetype }}" size="9"><input name="weight" type="number" step="0.01" value="{{ p.weight }}" style="width:90px"><button class="sm">Save</button></form></td>
+<td><form method="post" action="/staff/event"><input type="hidden" name="tracking" value="{{ p.trackingnumber }}"><input type="hidden" name="location" value="{{ loc }}">
+<input type="hidden" name="event_type" value="departure"><button class="sm">Mark departed</button></form></td></tr>
+{% else %}<tr><td colspan="5" class="muted">No packages in stock.</td></tr>{% endfor %}</table></div>
+<div class="card"><h3 style="margin-top:0">Record tracking event</h3>
+<form method="post" action="/staff/event" class="inline">
+<input name="tracking" type="number" placeholder="Tracking #" required>
+<select name="event_type">{% for t in ['arrival','departure','pickup','drop_off','delivered'] %}<option>{{ t }}</option>{% endfor %}</select>
+<select name="location">{% for l in locations %}<option value="{{ l.locationid }}" {{ 'selected' if l.locationid == loc }}>{{ l.place }}</option>{% endfor %}</select>
+<input name="signed_by" placeholder="Signed by (delivered only)"><button class="sm">Add event</button></form>
+<p class="muted">Arrivals are checked against warehouse capacity by a database trigger.</p></div>
+{% endif %}{% endblock %}

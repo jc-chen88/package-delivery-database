@@ -10,13 +10,11 @@ from flask import Flask, flash, redirect, render_template, request, session
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret")
-STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "staff123")
 DB_URL = os.environ.get("DATABASE_URL", "postgresql://app:app@localhost:5432/delivery")
 
 
 @contextmanager
 def cursor():
-    """One transaction per block: commits on success, rolls back on error."""
     conn = psycopg2.connect(DB_URL)
     try:
         with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -26,7 +24,6 @@ def cursor():
 
 
 def next_id(cur, table, col):
-    # Schema has no auto-increment, so take MAX+1 under a table lock.
     cur.execute(f"LOCK TABLE {table} IN EXCLUSIVE MODE")
     cur.execute(f"SELECT COALESCE(MAX({col}),0)+1 AS n FROM {table}")
     return cur.fetchone()["n"]
@@ -45,7 +42,7 @@ def customer_required(f):
 def staff_required(f):
     @wraps(f)
     def wrapper(*a, **k):
-        if not session.get("staff"):
+        if not session.get("employee_id"):
             flash("Staff login required.")
             return redirect("/staff")
         return f(*a, **k)
@@ -59,18 +56,17 @@ def index():
 
 @app.post("/login")
 def login():
-    try:
-        cid = int(request.form["customer_id"])
-    except ValueError:
-        cid = -1
+    f = request.form
     with cursor() as cur:
-        cur.execute("SELECT 1 FROM customer WHERE customerID=%s", (cid,))
-        ok = cur.fetchone()
-    if ok:
+        cur.execute("""SELECT customerID FROM customer
+                       WHERE lower(email)=lower(%s) AND passwordHash = crypt(%s, passwordHash)""",
+                    (f["email"], f["password"]))
+        u = cur.fetchone()
+    if u:
         session.clear()
-        session["customer_id"] = cid
+        session["customer_id"] = u["customerid"]
         return redirect("/dashboard")
-    flash("Unknown customer ID.")
+    flash("Wrong email or password.")
     return redirect("/")
 
 
@@ -84,16 +80,21 @@ def logout():
 def register():
     if request.method == "POST":
         f = request.form
-        with cursor() as cur:
-            cid = next_id(cur, "customer", "customerID")
-            cur.execute("INSERT INTO customer (customerID,name,address,phone) VALUES (%s,%s,%s,%s)",
-                        (cid, f["name"], f["address"], f["phone"]))
-            if f.get("contract"):
-                acct = next_id(cur, "contract_customer", "accountNumber")
-                cur.execute("INSERT INTO contract_customer (customerID,accountNumber) VALUES (%s,%s)", (cid, acct))
+        try:
+            with cursor() as cur:
+                cid = next_id(cur, "customer", "customerID")
+                cur.execute("""INSERT INTO customer (customerID,name,address,phone,email,passwordHash)
+                               VALUES (%s,%s,%s,%s,%s,crypt(%s, gen_salt('bf')))""",
+                            (cid, f["name"], f["address"], f["phone"], f["email"], f["password"]))
+                if f.get("contract"):
+                    acct = next_id(cur, "contract_customer", "accountNumber")
+                    cur.execute("INSERT INTO contract_customer (customerID,accountNumber) VALUES (%s,%s)", (cid, acct))
+        except psycopg2.errors.UniqueViolation:
+            flash("That email is already registered.")
+            return redirect("/register")
         session.clear()
         session["customer_id"] = cid
-        flash(f"Account created. Your customer ID is {cid}. Use it to log in.")
+        flash(f"Account created. Your customer ID is {cid}.")
         return redirect("/dashboard")
     return render_template("register.html")
 
@@ -102,12 +103,19 @@ def register():
 @customer_required
 def account():
     cid = session["customer_id"]
-    with cursor() as cur:
-        if request.method == "POST":
-            f = request.form
-            cur.execute("UPDATE customer SET name=%s,address=%s,phone=%s WHERE customerID=%s",
-                        (f["name"], f["address"], f["phone"], cid))
+    if request.method == "POST":
+        f = request.form
+        try:
+            with cursor() as cur:
+                cur.execute("UPDATE customer SET name=%s,email=%s,address=%s,phone=%s WHERE customerID=%s",
+                            (f["name"], f["email"], f["address"], f["phone"], cid))
+                if f.get("password"):
+                    cur.execute("UPDATE customer SET passwordHash=crypt(%s, gen_salt('bf')) WHERE customerID=%s",
+                                (f["password"], cid))
             flash("Account updated.")
+        except psycopg2.errors.UniqueViolation:
+            flash("That email is used by another account.")
+    with cursor() as cur:
         cur.execute("""SELECT c.*, cc.accountNumber FROM customer c
                        LEFT JOIN contract_customer cc ON cc.customerID=c.customerID
                        WHERE c.customerID=%s""", (cid,))
@@ -208,23 +216,33 @@ def track(n):
 @app.route("/staff", methods=["GET", "POST"])
 def staff():
     if request.method == "POST":
-        if request.form.get("password") == STAFF_PASSWORD:
-            session["staff"] = True
+        f = request.form
+        with cursor() as cur:
+            cur.execute("""SELECT employeeID, locationID FROM employee
+                           WHERE lower(email)=lower(%s) AND passwordHash = crypt(%s, passwordHash)""",
+                        (f["email"], f["password"]))
+            u = cur.fetchone()
+        if u:
+            session.clear()
+            session["employee_id"], session["location_id"] = u["employeeid"], u["locationid"]
         else:
-            flash("Wrong password.")
+            flash("Wrong email or password.")
         return redirect("/staff")
-    if not session.get("staff"):
-        return render_template("staff.html", packages=None, locations=None)
+    if not session.get("employee_id"):
+        return render_template("staff.html", stock=None)
+    loc = session["location_id"]
     with cursor() as cur:
-        cur.execute("""SELECT p.trackingNumber, c.name AS customer, s.name AS service,
-                   (SELECT eventType FROM tracking_event e WHERE e.trackingNumber=p.trackingNumber
-                    ORDER BY eventTime DESC LIMIT 1) AS status
-                   FROM package p JOIN customer c ON c.customerID=p.customerID
-                   JOIN service s ON s.serviceID=p.serviceID ORDER BY p.trackingNumber DESC""")
-        packages = cur.fetchall()
+        cur.execute("""SELECT w.address, w.maxPackages, (SELECT COUNT(*) FROM warehouse_stock s
+                       WHERE s.locationID=w.locationID) AS used FROM warehouse w WHERE w.locationID=%s""", (loc,))
+        wh = cur.fetchone()
+        cur.execute("""SELECT p.trackingNumber, p.packageType, p.weight, p.hazardous, c.name AS customer, s.name AS service
+                       FROM warehouse_stock ws JOIN package p ON p.trackingNumber=ws.trackingNumber
+                       JOIN customer c ON c.customerID=p.customerID JOIN service s ON s.serviceID=p.serviceID
+                       WHERE ws.locationID=%s ORDER BY p.trackingNumber""", (loc,))
+        stock = cur.fetchall()
         cur.execute("SELECT * FROM location_name ORDER BY locationID")
         locations = cur.fetchall()
-    return render_template("staff.html", packages=packages, locations=locations)
+    return render_template("staff.html", wh=wh, stock=stock, locations=locations, loc=loc)
 
 
 @app.post("/staff/event")
@@ -239,7 +257,18 @@ def add_event():
                            VALUES (%s,now(),%s,%s,%s)""", (f["tracking"], etype, signed, f["location"]))
         flash("Event recorded.")
     except psycopg2.Error as e:
-        flash(f"Could not add event: {(e.pgerror or str(e)).splitlines()[0]}")
+        flash("Could not add event: " + (e.diag.message_primary or "database error"))
+    return redirect("/staff")
+
+
+@app.post("/staff/package")
+@staff_required
+def update_package():
+    f = request.form
+    with cursor() as cur:
+        cur.execute("UPDATE package SET packageType=%s, weight=%s WHERE trackingNumber=%s",
+                    (f["ptype"], f["weight"], f["tracking"]))
+    flash("Package updated.")
     return redirect("/staff")
 
 

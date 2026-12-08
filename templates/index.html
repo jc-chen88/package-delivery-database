@@ -1,8 +1,9 @@
 {% extends "base.html" %}{% block body %}
-<h1>Package Delivery</h1>
-<h3>Track a package</h3>
-<form action="/track"><input name="n" placeholder="Tracking number" required><button>Track</button></form>
-<h3>Customer login</h3>
-<form method="post" action="/login"><input name="customer_id" placeholder="Customer ID" required><button>Log in</button></form>
-<p>New here? <a href="/register">Create an account</a>. Demo IDs: 1, 2, 3 (contract).</p>
-{% endblock %}
+<div class="grid">
+<div class="card"><h3 style="margin-top:0">Track a package</h3>
+<form action="/track"><label>Tracking number<input name="n" required></label><button>Track</button></form></div>
+<div class="card"><h3 style="margin-top:0">Customer login</h3>
+<form method="post" action="/login"><label>Email<input type="email" name="email" required></label>
+<label>Password<input type="password" name="password" required></label><button>Log in</button></form>
+<p class="muted">No account? <a href="/register">Register</a></p></div>
+</div>{% endblock %}

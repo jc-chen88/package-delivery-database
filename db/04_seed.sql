@@ -1,12 +1,14 @@
 INSERT INTO service VALUES (1,'Priority','overnight',25.00),(2,'Express','second day',15.00),(3,'Ground','standard',8.00);
-INSERT INTO customer VALUES (1,'Alice Johnson','12 Main St, Storrs CT','860-555-0101'),
-  (2,'Bob Lee','99 Oak Ave, Hartford CT','860-555-0102'),
-  (3,'Acme Corp','1 Industrial Way, Boston MA','617-555-0103');
+INSERT INTO customer (customerID,name,address,phone,email,passwordHash) VALUES
+  (1,'Alice Johnson','12 Main St, Storrs CT','860-555-0101','alice@example.com',crypt('password123', gen_salt('bf'))),
+  (2,'Bob Lee','99 Oak Ave, Hartford CT','860-555-0102','bob@example.com',crypt('password123', gen_salt('bf'))),
+  (3,'Acme Corp','1 Industrial Way, Boston MA','617-555-0103','acme@example.com',crypt('password123', gen_salt('bf')));
 INSERT INTO contract_customer VALUES (3,1001);
 INSERT INTO location VALUES (1),(2),(3);
-INSERT INTO warehouse VALUES (1,'500 Hub Rd, Windsor Locks CT');
+INSERT INTO warehouse (locationID,address,maxPackages) VALUES (1,'500 Hub Rd, Windsor Locks CT',3);
 INSERT INTO truck VALUES (2,'CT-TRK-204');
 INSERT INTO plane VALUES (3,'N747DL');
+INSERT INTO employee VALUES (1,'Sam Carter','sam@example.com',crypt('password123', gen_salt('bf')),1);
 INSERT INTO invoice (invoiceNumber,billingMonth,amountDue,customerID) VALUES (1,'2026-11-01',340.50,3);
 INSERT INTO package (trackingNumber,packageType,weight,hazardous,customerID,serviceID)
   VALUES (1001,'box',4.50,'N',1,2),(1002,'envelope',0.50,'N',3,1);
@@ -16,4 +18,5 @@ INSERT INTO tracking_event (trackingNumber,eventTime,eventType,signedBy,location
   (1001,'2026-11-30 09:00','pickup',NULL,2),
   (1001,'2026-11-30 15:00','arrival',NULL,1),
   (1001,'2026-12-01 10:00','delivered','A. Johnson',2),
-  (1002,'2026-12-01 08:00','pickup',NULL,2);
+  (1002,'2026-12-01 08:00','pickup',NULL,2),
+  (1002,'2026-12-01 12:00','arrival',NULL,1);

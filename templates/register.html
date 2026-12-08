@@ -1,10 +1,10 @@
 {% extends "base.html" %}{% block body %}
-<h1>Create account</h1>
+<div class="card" style="max-width:520px;margin:auto"><h1>Create account</h1>
 <form method="post">
-  <label>Name <input name="name" required maxlength="100"></label>
-  <label>Address <input name="address" maxlength="200"></label>
-  <label>Phone <input name="phone" maxlength="20"></label>
-  <label><input type="checkbox" name="contract"> Contract customer (bill to account)</label>
-  <button>Register</button>
-</form>
-{% endblock %}
+<label>Name<input name="name" required maxlength="100"></label>
+<label>Email<input type="email" name="email" required maxlength="100"></label>
+<label>Password<input type="password" name="password" required minlength="6"></label>
+<label>Address<input name="address" maxlength="200"></label>
+<label>Phone<input name="phone" maxlength="20"></label>
+<label><input type="checkbox" name="contract">Contract customer (bill to account)</label>
+<button>Register</button></form></div>{% endblock %}
