@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block body %}
+<h1>Reports</h1>
+{% for title, cols, rows in reports %}
+<h3>{{ title }}</h3>
+<div class="card table-wrap"><table>
+<tr>{% for c in cols %}<th>{{ c|replace('_', ' ') }}</th>{% endfor %}</tr>
+{% for r in rows %}<tr>{% for c in cols %}<td>{{ r[c] }}</td>{% endfor %}</tr>
+{% else %}<tr><td colspan="{{ cols|length }}" class="muted">No data.</td></tr>{% endfor %}
+</table></div>
+{% endfor %}
+{% endblock %}

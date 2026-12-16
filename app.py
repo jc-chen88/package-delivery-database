@@ -271,6 +271,91 @@ def update_package():
     flash("Package updated.")
     return redirect("/staff")
 
+REPORTS = [
+    ("Revenue by service", """
+        SELECT s.name AS service, COUNT(*) AS packages, SUM(pay.amount) AS revenue
+        FROM package p
+        JOIN service s ON s.serviceID = p.serviceID
+        JOIN payment pay ON pay.trackingNumber = p.trackingNumber
+        GROUP BY s.name ORDER BY revenue DESC"""),
+    ("Top customers by spend", """
+        SELECT c.name AS customer, COUNT(*) AS packages, SUM(pay.amount) AS total_spent
+        FROM customer c
+        JOIN package p ON p.customerID = c.customerID
+        JOIN payment pay ON pay.trackingNumber = p.trackingNumber
+        GROUP BY c.customerID, c.name ORDER BY total_spent DESC LIMIT 5"""),
+    ("Average delivery time by service (hours, pickup to delivered)", """
+        SELECT s.name AS service, COUNT(*) AS delivered_packages,
+               ROUND(AVG(EXTRACT(EPOCH FROM (d.eventTime - pk.eventTime)) / 3600)::numeric, 1) AS avg_hours
+        FROM package p
+        JOIN service s ON s.serviceID = p.serviceID
+        JOIN tracking_event pk ON pk.trackingNumber = p.trackingNumber AND pk.eventType = 'pickup'
+        JOIN tracking_event d  ON d.trackingNumber = p.trackingNumber AND d.eventType = 'delivered'
+        GROUP BY s.name ORDER BY avg_hours"""),
+    ("Warehouse utilization", """
+        SELECT w.address, w.maxPackages AS capacity, COUNT(ws.trackingNumber) AS in_stock,
+               ROUND(100.0 * COUNT(ws.trackingNumber) / w.maxPackages, 0) AS percent_full
+        FROM warehouse w
+        LEFT JOIN warehouse_stock ws ON ws.locationID = w.locationID
+        GROUP BY w.locationID, w.address, w.maxPackages"""),
+    ("Contract customers with more than $100 invoiced", """
+        SELECT c.name, cc.accountNumber, COUNT(*) AS invoices, SUM(i.amountDue) AS total_invoiced
+        FROM contract_customer cc
+        JOIN customer c ON c.customerID = cc.customerID
+        JOIN invoice i ON i.customerID = cc.customerID
+        GROUP BY c.name, cc.accountNumber
+        HAVING SUM(i.amountDue) > 100"""),
+]
+
+
+@app.route("/staff/reports")
+@staff_required
+def reports():
+    out = []
+    with cursor() as cur:
+        for title, sql in REPORTS:
+            cur.execute(sql)
+            out.append((title, [d.name for d in cur.description], cur.fetchall()))
+    return render_template("reports.html", reports=out)
+
+
+@app.route("/staff/search")
+@staff_required
+def search():
+    a = request.args
+    where, params = ["TRUE"], []
+    if a.get("customer"):
+        where.append("c.name ILIKE %s")
+        params.append("%" + a["customer"] + "%")
+    if a.get("service"):
+        where.append("p.serviceID = %s")
+        params.append(a["service"])
+    if a.get("status"):
+        where.append("COALESCE(st.eventType, 'none') = %s")
+        params.append(a["status"])
+    if a.get("min_weight"):
+        where.append("p.weight >= %s")
+        params.append(a["min_weight"])
+    if a.get("hazardous"):
+        where.append("p.hazardous = 'Y'")
+    sql = """
+        SELECT p.trackingNumber, p.packageType, p.weight, p.hazardous, c.name AS customer,
+               s.name AS service, COALESCE(st.eventType, 'none') AS status, pay.amount
+        FROM package p
+        JOIN customer c ON c.customerID = p.customerID
+        JOIN service s ON s.serviceID = p.serviceID
+        LEFT JOIN payment pay ON pay.trackingNumber = p.trackingNumber
+        LEFT JOIN LATERAL (SELECT eventType FROM tracking_event e
+                           WHERE e.trackingNumber = p.trackingNumber
+                           ORDER BY eventTime DESC LIMIT 1) st ON TRUE
+        WHERE """ + " AND ".join(where) + " ORDER BY p.trackingNumber"
+    with cursor() as cur:
+        cur.execute("SELECT serviceID, name FROM service ORDER BY name")
+        services = cur.fetchall()
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+    return render_template("search.html", rows=rows, services=services)
+
 
 if __name__ == "__main__":
     app.run(debug=True)

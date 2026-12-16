@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block body %}
+<h1>Search packages</h1>
+<form method="get" class="card inline">
+  <input name="customer" placeholder="Customer name" value="{{ request.args.get('customer', '') }}">
+  <select name="service">
+    <option value="">Any service</option>
+    {% for s in services %}<option value="{{ s.serviceid }}" {{ 'selected' if request.args.get('service') == s.serviceid|string }}>{{ s.name }}</option>{% endfor %}
+  </select>
+  <select name="status">
+    <option value="">Any status</option>
+    {% for v, l in [('none','awaiting pickup'),('pickup','pickup'),('drop_off','drop off'),('arrival','arrival'),('departure','departure'),('delivered','delivered')] %}
+    <option value="{{ v }}" {{ 'selected' if request.args.get('status') == v }}>{{ l }}</option>{% endfor %}
+  </select>
+  <input name="min_weight" type="number" step="0.01" placeholder="Min weight (lb)" value="{{ request.args.get('min_weight', '') }}" style="width:140px">
+  <label style="margin:0"><input type="checkbox" name="hazardous" {{ 'checked' if request.args.get('hazardous') }}>Hazardous only</label>
+  <button class="sm">Search</button>
+</form>
+<p class="muted">{{ rows|length }} result(s)</p>
+<div class="card table-wrap"><table>
+<tr><th>Tracking #</th><th>Customer</th><th>Type</th><th>Weight</th><th>Service</th><th>Paid</th><th>Status</th></tr>
+{% for r in rows %}<tr><td><a href="/track/{{ r.trackingnumber }}">{{ r.trackingnumber }}</a></td><td>{{ r.customer }}</td>
+<td>{{ r.packagetype }}{% if r.hazardous == 'Y' %} (hazardous){% endif %}</td><td>{{ r.weight }} lb</td><td>{{ r.service }}</td>
+<td>${{ r.amount }}</td><td><span class="pill {{ r.status }}">{{ ('awaiting pickup' if r.status == 'none' else r.status)|replace('_',' ') }}</span></td></tr>
+{% else %}<tr><td colspan="7" class="muted">No packages match.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

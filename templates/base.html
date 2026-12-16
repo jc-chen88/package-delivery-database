@@ -5,7 +5,7 @@
 <header><nav>
   <a class="logo" href="/">Package Tracking</a>
   {% if session.customer_id %}<a href="/dashboard">My packages</a><a href="/ship">Ship</a><a href="/account">Account</a>{% endif %}
-  {% if session.employee_id %}<a href="/staff">Warehouse</a>{% elif not session.customer_id %}<a href="/staff">Staff</a>{% endif %}
+    {% if session.employee_id %}<a href="/staff">Warehouse</a><a href="/staff/search">Search</a><a href="/staff/reports">Reports</a>{% elif not session.customer_id %}<a href="/staff">Staff</a>{% endif %}
   {% if session.customer_id or session.employee_id %}<a href="/logout">Log out</a>{% endif %}
 </nav></header>
 <main>
