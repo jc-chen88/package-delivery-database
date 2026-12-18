@@ -3,24 +3,77 @@ from contextlib import contextmanager
 from decimal import Decimal
 from functools import wraps
 
-import psycopg2
-import psycopg2.errors
-import psycopg2.extras
+import oracledb
 from flask import Flask, flash, redirect, render_template, request, session
+
+# NUMBER(x,2) columns come back as Decimal instead of float (needed for the price math in /ship)
+oracledb.defaults.fetch_decimals = True
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret")
-DB_URL = os.environ.get("DATABASE_URL", "postgresql://app:app@localhost:5432/delivery")
+
+DB_USER = os.environ.get("DB_USER", "system")
+DB_PASSWORD = os.environ.get("DB_PASSWORD", "change_me")
+DB_DSN = os.environ.get("DB_DSN", "localhost:1521/FREEPDB1")
+
+# Same hash expression used by the sample data script (unsalted SHA-256, uppercase hex)
+HASH = "RAWTOHEX(STANDARD_HASH(:{n}, 'SHA256'))"
+
+
+class DictCursor:
+    """Wraps an Oracle cursor so rows come back as dicts with lowercase keys
+    (like psycopg2's RealDictCursor), so the templates keep working."""
+
+    def __init__(self, cur):
+        self.cur = cur
+
+    def execute(self, sql, params=None):
+        self.cur.execute(sql, params if params is not None else [])
+        if self.cur.description:
+            cols = [d[0].lower() for d in self.cur.description]
+            self.cur.rowfactory = lambda *args: dict(zip(cols, args))
+        return self
+
+    def fetchone(self):
+        return self.cur.fetchone()
+
+    def fetchall(self):
+        return self.cur.fetchall()
+
+    @property
+    def description(self):
+        return self.cur.description
 
 
 @contextmanager
 def cursor():
-    conn = psycopg2.connect(DB_URL)
+    conn = oracledb.connect(user=DB_USER, password=DB_PASSWORD, dsn=DB_DSN)
     try:
-        with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            yield cur
+        raw = conn.cursor()
+        try:
+            yield DictCursor(raw)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            raw.close()
     finally:
         conn.close()
+
+
+def ora_code(e):
+    """Oracle error number from an oracledb exception (1 for ORA-00001, etc.)."""
+    err = e.args[0] if e.args else None
+    return getattr(err, "code", None)
+
+
+def ora_message(e):
+    """First line of the Oracle error, without the 'ORA-xxxxx: ' prefix."""
+    err = e.args[0] if e.args else None
+    msg = getattr(err, "message", None) or str(e)
+    first = msg.splitlines()[0]
+    return first.split(": ", 1)[-1]
 
 
 def next_id(cur, table, col):
@@ -58,8 +111,8 @@ def index():
 def login():
     f = request.form
     with cursor() as cur:
-        cur.execute("""SELECT customerID FROM customer
-                       WHERE lower(email)=lower(%s) AND passwordHash = crypt(%s, passwordHash)""",
+        cur.execute(f"""SELECT customerID FROM customer
+                        WHERE LOWER(email)=LOWER(:1) AND passwordHash = {HASH.format(n=2)}""",
                     (f["email"], f["password"]))
         u = cur.fetchone()
     if u:
@@ -83,15 +136,18 @@ def register():
         try:
             with cursor() as cur:
                 cid = next_id(cur, "customer", "customerID")
-                cur.execute("""INSERT INTO customer (customerID,name,address,phone,email,passwordHash)
-                               VALUES (%s,%s,%s,%s,%s,crypt(%s, gen_salt('bf')))""",
+                cur.execute(f"""INSERT INTO customer (customerID,name,address,phone,email,passwordHash)
+                                VALUES (:1,:2,:3,:4,:5,{HASH.format(n=6)})""",
                             (cid, f["name"], f["address"], f["phone"], f["email"], f["password"]))
                 if f.get("contract"):
                     acct = next_id(cur, "contract_customer", "accountNumber")
-                    cur.execute("INSERT INTO contract_customer (customerID,accountNumber) VALUES (%s,%s)", (cid, acct))
-        except psycopg2.errors.UniqueViolation:
-            flash("That email is already registered.")
-            return redirect("/register")
+                    cur.execute("INSERT INTO contract_customer (customerID,accountNumber) VALUES (:1,:2)",
+                                (cid, acct))
+        except oracledb.IntegrityError as e:
+            if ora_code(e) == 1:  # ORA-00001 unique constraint (email)
+                flash("That email is already registered.")
+                return redirect("/register")
+            raise
         session.clear()
         session["customer_id"] = cid
         flash(f"Account created. Your customer ID is {cid}.")
@@ -107,18 +163,21 @@ def account():
         f = request.form
         try:
             with cursor() as cur:
-                cur.execute("UPDATE customer SET name=%s,email=%s,address=%s,phone=%s WHERE customerID=%s",
+                cur.execute("UPDATE customer SET name=:1,email=:2,address=:3,phone=:4 WHERE customerID=:5",
                             (f["name"], f["email"], f["address"], f["phone"], cid))
                 if f.get("password"):
-                    cur.execute("UPDATE customer SET passwordHash=crypt(%s, gen_salt('bf')) WHERE customerID=%s",
+                    cur.execute(f"UPDATE customer SET passwordHash={HASH.format(n=1)} WHERE customerID=:2",
                                 (f["password"], cid))
             flash("Account updated.")
-        except psycopg2.errors.UniqueViolation:
-            flash("That email is used by another account.")
+        except oracledb.IntegrityError as e:
+            if ora_code(e) == 1:
+                flash("That email is used by another account.")
+            else:
+                raise
     with cursor() as cur:
         cur.execute("""SELECT c.*, cc.accountNumber FROM customer c
                        LEFT JOIN contract_customer cc ON cc.customerID=c.customerID
-                       WHERE c.customerID=%s""", (cid,))
+                       WHERE c.customerID=:1""", (cid,))
         c = cur.fetchone()
     return render_template("account.html", c=c)
 
@@ -128,10 +187,12 @@ def account():
 def delete_account():
     try:
         with cursor() as cur:
-            cur.execute("DELETE FROM customer WHERE customerID=%s", (session["customer_id"],))
-    except psycopg2.errors.ForeignKeyViolation:
-        flash("Can't delete an account that still has packages or invoices on record.")
-        return redirect("/account")
+            cur.execute("DELETE FROM customer WHERE customerID=:1", (session["customer_id"],))
+    except oracledb.IntegrityError as e:
+        if ora_code(e) == 2292:  # ORA-02292 child record found
+            flash("Can't delete an account that still has packages or invoices on record.")
+            return redirect("/account")
+        raise
     session.clear()
     flash("Account deleted.")
     return redirect("/")
@@ -144,14 +205,14 @@ def dashboard():
     with cursor() as cur:
         cur.execute("""
             SELECT p.trackingNumber, p.packageType, p.weight, s.name AS service, pay.amount,
-                   (SELECT eventType FROM tracking_event e WHERE e.trackingNumber=p.trackingNumber
-                    ORDER BY eventTime DESC LIMIT 1) AS status
+                   (SELECT e.eventType FROM tracking_event e WHERE e.trackingNumber=p.trackingNumber
+                    ORDER BY e.eventTime DESC FETCH FIRST 1 ROW ONLY) AS status
             FROM package p
             JOIN service s ON s.serviceID=p.serviceID
             LEFT JOIN payment pay ON pay.trackingNumber=p.trackingNumber
-            WHERE p.customerID=%s ORDER BY p.trackingNumber DESC""", (cid,))
+            WHERE p.customerID=:1 ORDER BY p.trackingNumber DESC""", (cid,))
         packages = cur.fetchall()
-        cur.execute("SELECT * FROM invoice WHERE customerID=%s ORDER BY billingMonth DESC", (cid,))
+        cur.execute("SELECT * FROM invoice WHERE customerID=:1 ORDER BY billingMonth DESC", (cid,))
         invoices = cur.fetchall()
     return render_template("dashboard.html", packages=packages, invoices=invoices)
 
@@ -163,7 +224,7 @@ def ship():
     with cursor() as cur:
         cur.execute("SELECT * FROM service ORDER BY baseRate DESC")
         services = cur.fetchall()
-        cur.execute("SELECT 1 FROM contract_customer WHERE customerID=%s", (cid,))
+        cur.execute("SELECT 1 FROM contract_customer WHERE customerID=:1", (cid,))
         contract = bool(cur.fetchone())
         if request.method == "POST":
             f = request.form
@@ -176,17 +237,18 @@ def ship():
                 return redirect("/ship")
             weight = Decimal(f["weight"])
             haz = "Y" if f.get("hazardous") else "N"
-            cur.execute("SELECT baseRate FROM service WHERE serviceID=%s", (f["service"],))
+            cur.execute("SELECT baseRate FROM service WHERE serviceID=:1", (int(f["service"]),))
             amount = cur.fetchone()["baserate"] + weight * Decimal("0.50") + (Decimal("25") if haz == "Y" else 0)
             tn = next_id(cur, "package", "trackingNumber")
             cur.execute("""INSERT INTO package (trackingNumber,packageType,weight,hazardous,customerID,serviceID)
-                           VALUES (%s,%s,%s,%s,%s,%s)""", (tn, f["ptype"], weight, haz, cid, f["service"]))
+                           VALUES (:1,:2,:3,:4,:5,:6)""",
+                        (tn, f["ptype"], weight, haz, cid, int(f["service"])))
             cur.execute("""INSERT INTO payment (trackingNumber,amount,paymentMethod,cardNumber)
-                           VALUES (%s,%s,%s,%s)""",
+                           VALUES (:1,:2,:3,:4)""",
                         (tn, amount, method, f["card"] if method == "credit card" else None))
             if f.get("contents"):
-                cur.execute("INSERT INTO customs_declaration VALUES (%s,%s,%s)",
-                            (tn, f["contents"], f.get("value") or 0))
+                cur.execute("INSERT INTO customs_declaration VALUES (:1,:2,:3)",
+                            (tn, f["contents"], Decimal(f.get("value") or 0)))
             flash(f"Package created. Tracking number {tn}, total ${amount:.2f}.")
             return redirect(f"/track/{tn}")
     return render_template("ship.html", services=services, contract=contract)
@@ -202,13 +264,13 @@ def track_form():
 def track(n):
     with cursor() as cur:
         cur.execute("""SELECT p.*, s.name AS service, s.deliverySpeed FROM package p
-                       JOIN service s ON s.serviceID=p.serviceID WHERE p.trackingNumber=%s""", (n,))
+                       JOIN service s ON s.serviceID=p.serviceID WHERE p.trackingNumber=:1""", (n,))
         p = cur.fetchone()
         events = []
         if p:
-            cur.execute("""SELECT e.*, ln.place FROM tracking_event e
-                           JOIN location_name ln ON ln.locationID=e.locationID
-                           WHERE e.trackingNumber=%s ORDER BY e.eventTime""", (n,))
+            cur.execute("""SELECT e.*, lnm.place FROM tracking_event e
+                           JOIN location_name lnm ON lnm.locationID=e.locationID
+                           WHERE e.trackingNumber=:1 ORDER BY e.eventTime""", (n,))
             events = cur.fetchall()
     return render_template("track.html", p=p, events=events, n=n)
 
@@ -218,8 +280,8 @@ def staff():
     if request.method == "POST":
         f = request.form
         with cursor() as cur:
-            cur.execute("""SELECT employeeID, locationID FROM employee
-                           WHERE lower(email)=lower(%s) AND passwordHash = crypt(%s, passwordHash)""",
+            cur.execute(f"""SELECT employeeID, locationID FROM employee
+                            WHERE LOWER(email)=LOWER(:1) AND passwordHash = {HASH.format(n=2)}""",
                         (f["email"], f["password"]))
             u = cur.fetchone()
         if u:
@@ -233,12 +295,12 @@ def staff():
     loc = session["location_id"]
     with cursor() as cur:
         cur.execute("""SELECT w.address, w.maxPackages, (SELECT COUNT(*) FROM warehouse_stock s
-                       WHERE s.locationID=w.locationID) AS used FROM warehouse w WHERE w.locationID=%s""", (loc,))
+                       WHERE s.locationID=w.locationID) AS used FROM warehouse w WHERE w.locationID=:1""", (loc,))
         wh = cur.fetchone()
         cur.execute("""SELECT p.trackingNumber, p.packageType, p.weight, p.hazardous, c.name AS customer, s.name AS service
                        FROM warehouse_stock ws JOIN package p ON p.trackingNumber=ws.trackingNumber
                        JOIN customer c ON c.customerID=p.customerID JOIN service s ON s.serviceID=p.serviceID
-                       WHERE ws.locationID=%s ORDER BY p.trackingNumber""", (loc,))
+                       WHERE ws.locationID=:1 ORDER BY p.trackingNumber""", (loc,))
         stock = cur.fetchall()
         cur.execute("SELECT * FROM location_name ORDER BY locationID")
         locations = cur.fetchall()
@@ -254,10 +316,14 @@ def add_event():
     try:
         with cursor() as cur:
             cur.execute("""INSERT INTO tracking_event (trackingNumber,eventTime,eventType,signedBy,locationID)
-                           VALUES (%s,now(),%s,%s,%s)""", (f["tracking"], etype, signed, f["location"]))
+                           VALUES (:1,LOCALTIMESTAMP,:2,:3,:4)""",
+                        (int(f["tracking"]), etype, signed, int(f["location"])))
         flash("Event recorded.")
-    except psycopg2.Error as e:
-        flash("Could not add event: " + (e.diag.message_primary or "database error"))
+    except oracledb.Error as e:
+        # includes the capacity trigger's ORA-20001 "Warehouse is full" message
+        flash("Could not add event: " + ora_message(e))
+    except ValueError:
+        flash("Could not add event: tracking number and location must be numbers.")
     return redirect("/staff")
 
 
@@ -266,10 +332,11 @@ def add_event():
 def update_package():
     f = request.form
     with cursor() as cur:
-        cur.execute("UPDATE package SET packageType=%s, weight=%s WHERE trackingNumber=%s",
-                    (f["ptype"], f["weight"], f["tracking"]))
+        cur.execute("UPDATE package SET packageType=:1, weight=:2 WHERE trackingNumber=:3",
+                    (f["ptype"], Decimal(f["weight"]), int(f["tracking"])))
     flash("Package updated.")
     return redirect("/staff")
+
 
 REPORTS = [
     ("Revenue by service", """
@@ -283,10 +350,11 @@ REPORTS = [
         FROM customer c
         JOIN package p ON p.customerID = c.customerID
         JOIN payment pay ON pay.trackingNumber = p.trackingNumber
-        GROUP BY c.customerID, c.name ORDER BY total_spent DESC LIMIT 5"""),
+        GROUP BY c.customerID, c.name ORDER BY total_spent DESC
+        FETCH FIRST 5 ROWS ONLY"""),
     ("Average delivery time by service (hours, pickup to delivered)", """
         SELECT s.name AS service, COUNT(*) AS delivered_packages,
-               ROUND(AVG(EXTRACT(EPOCH FROM (d.eventTime - pk.eventTime)) / 3600)::numeric, 1) AS avg_hours
+               ROUND(AVG((CAST(d.eventTime AS DATE) - CAST(pk.eventTime AS DATE)) * 24), 1) AS avg_hours
         FROM package p
         JOIN service s ON s.serviceID = p.serviceID
         JOIN tracking_event pk ON pk.trackingNumber = p.trackingNumber AND pk.eventType = 'pickup'
@@ -315,7 +383,7 @@ def reports():
     with cursor() as cur:
         for title, sql in REPORTS:
             cur.execute(sql)
-            out.append((title, [d.name for d in cur.description], cur.fetchall()))
+            out.append((title, [d[0].lower() for d in cur.description], cur.fetchall()))
     return render_template("reports.html", reports=out)
 
 
@@ -323,19 +391,19 @@ def reports():
 @staff_required
 def search():
     a = request.args
-    where, params = ["TRUE"], []
+    where, params = ["1=1"], {}
     if a.get("customer"):
-        where.append("c.name ILIKE %s")
-        params.append("%" + a["customer"] + "%")
+        where.append("LOWER(c.name) LIKE LOWER(:b_customer)")
+        params["b_customer"] = "%" + a["customer"] + "%"
     if a.get("service"):
-        where.append("p.serviceID = %s")
-        params.append(a["service"])
+        where.append("p.serviceID = :b_service")
+        params["b_service"] = int(a["service"])
     if a.get("status"):
-        where.append("COALESCE(st.eventType, 'none') = %s")
-        params.append(a["status"])
+        where.append("COALESCE(st.eventType, 'none') = :b_status")
+        params["b_status"] = a["status"]
     if a.get("min_weight"):
-        where.append("p.weight >= %s")
-        params.append(a["min_weight"])
+        where.append("p.weight >= :b_min_weight")
+        params["b_min_weight"] = Decimal(a["min_weight"])
     if a.get("hazardous"):
         where.append("p.hazardous = 'Y'")
     sql = """
@@ -345,9 +413,9 @@ def search():
         JOIN customer c ON c.customerID = p.customerID
         JOIN service s ON s.serviceID = p.serviceID
         LEFT JOIN payment pay ON pay.trackingNumber = p.trackingNumber
-        LEFT JOIN LATERAL (SELECT eventType FROM tracking_event e
-                           WHERE e.trackingNumber = p.trackingNumber
-                           ORDER BY eventTime DESC LIMIT 1) st ON TRUE
+        OUTER APPLY (SELECT e.eventType FROM tracking_event e
+                     WHERE e.trackingNumber = p.trackingNumber
+                     ORDER BY e.eventTime DESC FETCH FIRST 1 ROW ONLY) st
         WHERE """ + " AND ".join(where) + " ORDER BY p.trackingNumber"
     with cursor() as cur:
         cur.execute("SELECT serviceID, name FROM service ORDER BY name")

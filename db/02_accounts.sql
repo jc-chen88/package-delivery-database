@@ -1,8 +1,6 @@
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
 ALTER TABLE customer ADD email VARCHAR(100) NOT NULL UNIQUE;
 ALTER TABLE customer ADD passwordHash VARCHAR(255) NOT NULL;
-ALTER TABLE warehouse ADD maxPackages INT NOT NULL DEFAULT 100 CHECK (maxPackages > 0);
+ALTER TABLE warehouse ADD maxPackages INT DEFAULT 100 NOT NULL CHECK (maxPackages > 0);
 
 CREATE TABLE employee (
   employeeID   INT PRIMARY KEY,
